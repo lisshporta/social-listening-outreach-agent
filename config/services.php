@@ -35,4 +35,11 @@ return [
         ],
     ],
 
+    'bluesky' => [
+        'api_url' => env('BLUESKY_API_URL', 'https://public.api.bsky.app'),
+        'connect_timeout' => (int) env('BLUESKY_CONNECT_TIMEOUT', 3),
+        'timeout' => (int) env('BLUESKY_TIMEOUT', 10),
+        'default_limit' => (int) env('BLUESKY_SEARCH_PAGE_SIZE', 25),
+    ],
+
 ];
