@@ -1,75 +1,87 @@
-import { useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import SearchForm from './components/SearchForm';
+import SearchHistory from './components/SearchHistory';
+import SearchResults from './components/SearchResults';
 
-const exampleQueries = ['new baby', 'first home', '#newbusiness'];
+async function responseJson(response, fallbackMessage) {
+    const payload = await response.json().catch(() => ({}));
+
+    if (!response.ok) {
+        const error = new Error(payload.message ?? fallbackMessage);
+        error.search = payload.search ?? null;
+        throw error;
+    }
+
+    return payload;
+}
+
+function summarizeSearch(search, results) {
+    return {
+        id: search.id,
+        query: search.query,
+        status: search.status,
+        results_count: results.length,
+        relevant_results_count: results.filter((result) => result.is_relevant === true).length,
+        created_at: search.created_at,
+    };
+}
+
+function hasAnalysisInProgress(results) {
+    return results.some((result) => ['pending', 'analyzing'].includes(result.analysis_status));
+}
 
 export default function App() {
     const [query, setQuery] = useState('');
     const [search, setSearch] = useState(null);
+    const [selectedSearchId, setSelectedSearchId] = useState(null);
     const [results, setResults] = useState([]);
+    const [history, setHistory] = useState([]);
     const [nextCursor, setNextCursor] = useState(null);
     const [skippedPosts, setSkippedPosts] = useState(0);
     const [isSearching, setIsSearching] = useState(false);
+    const [isLoadingHistory, setIsLoadingHistory] = useState(false);
+    const [isLoadingSearch, setIsLoadingSearch] = useState(false);
     const [isLoadingMore, setIsLoadingMore] = useState(false);
+    const [loadMoreUsed, setLoadMoreUsed] = useState(false);
     const [error, setError] = useState('');
+    const [historyError, setHistoryError] = useState('');
+    const activeSearchId = useRef(null);
+    const pollingSearchId = useRef(null);
 
-    async function submitSearch(event) {
-        event.preventDefault();
+    const analyzingCount = results.filter((result) =>
+        ['pending', 'analyzing'].includes(result.analysis_status),
+    ).length;
 
-        setSearch(null);
-        setResults([]);
-        setNextCursor(null);
-        setSkippedPosts(0);
-        setError('');
-        setIsSearching(true);
-
-        try {
-            const payload = await sendSearchRequest('/api/v1/searches', { query });
-
-            setSearch(payload.search);
-            setResults(payload.results ?? []);
-            setNextCursor(payload.next_cursor ?? null);
-            setSkippedPosts(payload.skipped_posts ?? 0);
-        } catch (requestError) {
-            setError(requestError.message);
-        } finally {
-            setIsSearching(false);
-        }
-    }
-
-    async function loadNextPage() {
-        if (!search || !nextCursor) {
-            return;
-        }
-
-        setError('');
-        setIsLoadingMore(true);
+    const loadHistory = useCallback(async () => {
+        setIsLoadingHistory(true);
+        setHistoryError('');
 
         try {
-            const payload = await sendSearchRequest(
-                `/api/v1/searches/${search.id}/pages`,
-                { cursor: nextCursor },
-            );
-
-            setSearch(payload.search);
-            setResults((currentResults) => {
-                const resultsById = new Map(currentResults.map((result) => [result.id, result]));
-
-                for (const result of payload.results ?? []) {
-                    resultsById.set(result.id, result);
-                }
-
-                return Array.from(resultsById.values());
+            const response = await fetch('/api/v1/searches', {
+                headers: { Accept: 'application/json' },
             });
-            setNextCursor(payload.next_cursor ?? null);
-            setSkippedPosts((count) => count + (payload.skipped_posts ?? 0));
+            const payload = await responseJson(response, 'Unable to load search history.');
+            setHistory(payload.searches ?? []);
         } catch (requestError) {
-            setError(requestError.message);
-            if (requestError.search) {
-                setSearch(requestError.search);
-            }
+            setHistoryError(requestError.message);
         } finally {
-            setIsLoadingMore(false);
+            setIsLoadingHistory(false);
         }
+    }, []);
+
+    useEffect(() => {
+        void loadHistory();
+    }, [loadHistory]);
+
+    function updateHistory(searchToUpdate, searchResults) {
+        const summary = summarizeSearch(searchToUpdate, searchResults);
+
+        setHistory((currentHistory) => [
+            summary,
+            ...currentHistory.filter((item) => item.id !== summary.id),
+        ]
+            .sort((first, second) => new Date(second.created_at) - new Date(first.created_at))
+            .slice(0, 50));
     }
 
     async function sendSearchRequest(url, body) {
@@ -82,155 +94,228 @@ export default function App() {
             body: JSON.stringify(body),
         });
 
-        const payload = await response.json().catch(() => ({}));
+        return responseJson(response, 'The search request failed.');
+    }
 
-        if (!response.ok) {
-            const requestError = new Error(payload.message ?? 'The search request failed.');
-            requestError.search = payload.search ?? null;
+    async function submitSearch(event) {
+        event.preventDefault();
+        activeSearchId.current = null;
+        setSelectedSearchId(null);
+        setSearch(null);
+        setResults([]);
+        setNextCursor(null);
+        setSkippedPosts(0);
+        setLoadMoreUsed(false);
+        setError('');
+        setIsSearching(true);
 
-            throw requestError;
+        try {
+            const payload = await sendSearchRequest('/api/v1/searches', { query, limit: 10 });
+            const newSearch = payload.search;
+            const searchResults = payload.results ?? [];
+
+            activeSearchId.current = newSearch.id;
+            setSelectedSearchId(newSearch.id);
+            setSearch(newSearch);
+            setResults(searchResults);
+            setNextCursor(payload.next_cursor ?? null);
+            setSkippedPosts(payload.skipped_posts ?? 0);
+            setLoadMoreUsed(Boolean(newSearch.load_more_used_at));
+            updateHistory(newSearch, searchResults);
+
+            if (hasAnalysisInProgress(searchResults)) {
+                void pollForAnalysis(newSearch.id);
+            }
+        } catch (requestError) {
+            setError(requestError.message);
+            if (requestError.search) {
+                setSearch(requestError.search);
+            }
+        } finally {
+            setIsSearching(false);
+        }
+    }
+
+    async function selectSearch(historyItem) {
+        activeSearchId.current = null;
+        setSelectedSearchId(historyItem.id);
+        setSearch(historyItem);
+        setResults([]);
+        setNextCursor(null);
+        setSkippedPosts(0);
+        setLoadMoreUsed(true);
+        setError('');
+        setIsLoadingSearch(true);
+
+        try {
+            const response = await fetch(`/api/v1/searches/${historyItem.id}/results`, {
+                headers: { Accept: 'application/json' },
+            });
+            const payload = await responseJson(response, 'Unable to load this search.');
+            const searchResults = payload.results ?? [];
+
+            activeSearchId.current = payload.search.id;
+            setSearch(payload.search);
+            setResults(searchResults);
+            setNextCursor(payload.search.next_cursor ?? null);
+            setLoadMoreUsed(Boolean(payload.search.load_more_used_at));
+            updateHistory(payload.search, searchResults);
+
+            if (hasAnalysisInProgress(searchResults)) {
+                void pollForAnalysis(payload.search.id);
+            }
+        } catch (requestError) {
+            setError(requestError.message);
+        } finally {
+            setIsLoadingSearch(false);
+        }
+    }
+
+    async function loadMorePosts() {
+        if (!search || !nextCursor || loadMoreUsed) {
+            return;
         }
 
-        return payload;
+        setError('');
+        setIsLoadingMore(true);
+
+        try {
+            const payload = await sendSearchRequest(
+                `/api/v1/searches/${search.id}/pages`,
+                { cursor: nextCursor },
+            );
+            const combinedResults = new Map(results.map((result) => [result.id, result]));
+
+            for (const result of payload.results ?? []) {
+                combinedResults.set(result.id, result);
+            }
+
+            const allResults = Array.from(combinedResults.values());
+
+            setSearch(payload.search);
+            setResults(allResults);
+            setNextCursor(null);
+            setLoadMoreUsed(true);
+            setSkippedPosts((count) => count + (payload.skipped_posts ?? 0));
+            updateHistory(payload.search, allResults);
+
+            if (hasAnalysisInProgress(payload.results ?? [])) {
+                void pollForAnalysis(search.id);
+            }
+        } catch (requestError) {
+            setError(requestError.message);
+        } finally {
+            setIsLoadingMore(false);
+        }
+    }
+
+    async function pollForAnalysis(searchId) {
+        if (pollingSearchId.current === searchId) {
+            return;
+        }
+
+        pollingSearchId.current = searchId;
+
+        try {
+            while (activeSearchId.current === searchId) {
+                await new Promise((resolve) => window.setTimeout(resolve, 1500));
+
+                if (activeSearchId.current !== searchId) {
+                    return;
+                }
+
+                const response = await fetch(`/api/v1/searches/${searchId}/results`, {
+                    headers: { Accept: 'application/json' },
+                });
+                const payload = await responseJson(response, 'Unable to refresh post analysis.');
+
+                if (activeSearchId.current !== searchId) {
+                    return;
+                }
+
+                const searchResults = payload.results ?? [];
+
+                setSearch(payload.search);
+                setResults(searchResults);
+                updateHistory(payload.search, searchResults);
+
+                if (!hasAnalysisInProgress(searchResults)) {
+                    return;
+                }
+            }
+        } catch (requestError) {
+            if (activeSearchId.current === searchId) {
+                setError(requestError.message);
+            }
+        } finally {
+            if (pollingSearchId.current === searchId) {
+                pollingSearchId.current = null;
+            }
+        }
     }
 
     return (
-        <main className="min-h-screen bg-stone-50 px-5 py-10 text-stone-950 sm:px-8">
-            <div className="mx-auto max-w-5xl">
-                <header className="mb-10">
-                    <p className="text-sm font-semibold uppercase tracking-[0.2em] text-emerald-800">
-                        Amanet
-                    </p>
-                    <h1 className="mt-3 text-3xl font-semibold tracking-tight sm:text-4xl">
-                        Social listening
-                    </h1>
-                    <p className="mt-2 text-stone-600">
-                        Search public Bluesky posts and confirm they are saved to MySQL.
-                    </p>
-                </header>
+        <main className="h-screen h-dvh overflow-hidden bg-stone-50 px-5 py-5 text-stone-950 sm:px-8">
+            <div className="mx-auto flex h-full max-w-7xl flex-col">
+                <div className="shrink-0">
+                    <header className="mb-5">
+                        <p className="text-sm font-semibold uppercase tracking-[0.2em] text-emerald-800">Amanet</p>
+                        <h1 className="mt-3 text-3xl font-semibold tracking-tight sm:text-4xl">Social listening</h1>
+                        <p className="mt-2 text-stone-600">
+                            Search public Bluesky posts, then review them from most to least relevant.
+                        </p>
+                    </header>
 
-                <section className="rounded-2xl border border-stone-200 bg-white p-5 shadow-sm sm:p-7">
-                    <form className="flex flex-col gap-3 sm:flex-row" onSubmit={submitSearch}>
-                        <label className="sr-only" htmlFor="search-query">Search keywords</label>
-                        <input
-                            id="search-query"
-                            className="min-h-12 flex-1 rounded-xl border border-stone-300 px-4 text-base outline-none transition focus:border-emerald-700 focus:ring-2 focus:ring-emerald-700/15"
-                            type="search"
-                            maxLength={255}
-                            placeholder="Try “new baby” or “first home”"
-                            value={query}
-                            onChange={(event) => setQuery(event.target.value)}
-                            required
-                        />
-                        <button
-                            className="min-h-12 rounded-xl bg-emerald-800 px-6 font-medium text-white transition hover:bg-emerald-900 disabled:cursor-not-allowed disabled:opacity-60"
-                            type="submit"
-                            disabled={isSearching || !query.trim()}
-                        >
-                            {isSearching ? 'Searching…' : 'Search Bluesky'}
-                        </button>
-                    </form>
+                    <SearchForm
+                        query={query}
+                        onQueryChange={setQuery}
+                        onSubmit={submitSearch}
+                        isSearching={isSearching}
+                    />
 
-                    <div className="mt-4 flex flex-wrap items-center gap-2 text-sm">
-                        <span className="mr-1 text-stone-500">Examples</span>
-                        {exampleQueries.map((example) => (
-                            <button
-                                className="rounded-full border border-stone-200 px-3 py-1.5 text-stone-700 transition hover:border-emerald-700 hover:text-emerald-900"
-                                key={example}
-                                onClick={() => setQuery(example)}
-                                type="button"
-                            >
-                                {example}
-                            </button>
-                        ))}
-                    </div>
-                </section>
-
-                {error && (
-                    <div className="mt-6 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800" role="alert">
-                        {error}
-                    </div>
-                )}
-
-                {isSearching && (
-                    <p className="mt-8 text-sm text-stone-600" role="status">
-                        Fetching public posts from Bluesky and saving them…
-                    </p>
-                )}
-
-                {search && (
-                    <section className="mt-8" aria-live="polite">
-                        <div className="mb-5 flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
-                            <div>
-                                <p className="text-sm text-stone-500">Search #{search.id}</p>
-                                <h2 className="text-xl font-semibold">“{search.query}”</h2>
-                            </div>
-                            <p className="text-sm text-stone-600">
-                                Status: <span className="font-medium capitalize">{search.status.replaceAll('_', ' ')}</span>
-                                {' · '}{results.length} saved {results.length === 1 ? 'result' : 'results'}
-                            </p>
+                    {error && (
+                        <div className="mt-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800" role="alert">
+                            {error}
                         </div>
+                    )}
 
-                        {skippedPosts > 0 && (
-                            <p className="mb-4 text-sm text-stone-500">
-                                Skipped {skippedPosts} post{skippedPosts === 1 ? '' : 's'} with incomplete data.
-                            </p>
-                        )}
+                    {isSearching && (
+                        <p className="mt-4 text-sm text-stone-600" role="status">
+                            Fetching up to 10 posts from Bluesky and saving them…
+                        </p>
+                    )}
 
-                        {results.length === 0 && !isSearching ? (
-                            <div className="rounded-2xl border border-stone-200 bg-white p-6 text-stone-600">
-                                No usable posts were returned for this search.
-                            </div>
-                        ) : (
-                            <div className="space-y-4">
-                                {results.map((result) => (
-                                    <article className="rounded-2xl border border-stone-200 bg-white p-5 shadow-sm" key={result.id}>
-                                        <div className="flex flex-wrap items-start justify-between gap-3">
-                                            <div>
-                                                <h3 className="font-semibold">
-                                                    {result.post.author_name || result.post.author_handle}
-                                                </h3>
-                                                <p className="text-sm text-stone-500">@{result.post.author_handle}</p>
-                                            </div>
-                                            <span className="rounded-full bg-emerald-50 px-3 py-1 text-xs font-medium text-emerald-900">
-                                                Stored result #{result.id}
-                                            </span>
-                                        </div>
+                    {analyzingCount > 0 && (
+                        <p className="mt-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950" role="status">
+                            Claude is analyzing {analyzingCount} {analyzingCount === 1 ? 'post' : 'posts'}.
+                            Results update as each analysis is ready.
+                        </p>
+                    )}
+                </div>
 
-                                        <p className="mt-4 whitespace-pre-wrap leading-7 text-stone-800">
-                                            {result.post.content}
-                                        </p>
+                <div className="mt-5 grid min-h-0 flex-1 grid-cols-1 grid-rows-[minmax(0,0.38fr)_minmax(0,0.62fr)] gap-4 lg:mt-6 lg:grid-cols-[minmax(260px,0.8fr)_minmax(0,1.7fr)] lg:grid-rows-1 lg:gap-6">
+                    <div className="min-h-0 overflow-hidden">
+                        <SearchHistory
+                            searches={history}
+                            selectedSearchId={selectedSearchId}
+                            isLoading={isLoadingHistory}
+                            error={historyError}
+                            onSelect={selectSearch}
+                        />
+                    </div>
 
-                                        <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-stone-100 pt-4 text-sm">
-                                            <time className="text-stone-500" dateTime={result.post.published_at}>
-                                                {new Date(result.post.published_at).toLocaleString()}
-                                            </time>
-                                            <a
-                                                className="font-medium text-emerald-800 underline underline-offset-4 hover:text-emerald-950"
-                                                href={result.post.original_url}
-                                                rel="noreferrer"
-                                                target="_blank"
-                                            >
-                                                Open original post
-                                            </a>
-                                        </div>
-                                    </article>
-                                ))}
-                            </div>
-                        )}
-
-                        {nextCursor && (
-                            <button
-                                className="mt-6 rounded-xl border border-stone-300 bg-white px-5 py-3 font-medium text-stone-800 transition hover:border-emerald-800 disabled:cursor-not-allowed disabled:opacity-60"
-                                disabled={isLoadingMore}
-                                onClick={loadNextPage}
-                                type="button"
-                            >
-                                {isLoadingMore ? 'Loading…' : 'Load more posts'}
-                            </button>
-                        )}
-                    </section>
-                )}
+                    <div className="min-h-0 overflow-hidden">
+                        <SearchResults
+                            search={search}
+                            results={results}
+                            isLoading={isLoadingSearch}
+                            skippedPosts={skippedPosts}
+                            isLoadingMore={isLoadingMore}
+                            canLoadMore={Boolean(nextCursor) && !loadMoreUsed}
+                            onLoadMore={loadMorePosts}
+                        />
+                    </div>
+                </div>
             </div>
         </main>
     );
