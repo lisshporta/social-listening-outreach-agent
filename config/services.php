@@ -42,4 +42,12 @@ return [
         'default_limit' => (int) env('BLUESKY_SEARCH_PAGE_SIZE', 25),
     ],
 
+    'anthropic' => [
+        'api_url' => env('ANTHROPIC_API_URL', 'https://api.anthropic.com'),
+        'api_key' => env('ANTHROPIC_API_KEY'),
+        'model' => env('ANTHROPIC_MODEL', 'claude-haiku-5-5'),
+        'timeout' => (int) env('ANTHROPIC_TIMEOUT', 30),
+        'max_tokens' => (int) env('ANTHROPIC_MAX_TOKENS', 1024),
+    ],
+
 ];
