@@ -185,6 +185,11 @@ PROMPT;
                 'relevance_reason' => $analysis['relevance_reason'],
                 'safety_outcome' => $analysis['safety_outcome'],
                 'failure_reason' => null,
+                'draft_status' => $analysis['is_relevant']
+                    && $analysis['safety_outcome'] === SearchResult::SAFETY_ELIGIBLE
+                    ? SearchResult::DRAFT_QUEUED
+                    : SearchResult::DRAFT_NOT_REQUESTED,
+                'draft_failure_reason' => null,
                 'analyzed_at' => now(),
             ]);
         }

@@ -13,7 +13,6 @@ async function readResponse(response, fallbackMessage) {
 export default function ReplyDraftPanel({ searchId, result }) {
     const [draft, setDraft] = useState(result.draft);
     const [savedMessage, setSavedMessage] = useState(result.draft?.current_message ?? '');
-    const [isGenerating, setIsGenerating] = useState(false);
     const [isSaving, setIsSaving] = useState(false);
     const [error, setError] = useState('');
     const [notice, setNotice] = useState('');
@@ -23,34 +22,12 @@ export default function ReplyDraftPanel({ searchId, result }) {
         setSavedMessage(result.draft?.current_message ?? '');
     }, [result.draft?.id, result.draft?.current_message, result.draft?.status]);
 
-    const canGenerate = result.analysis_status === 'completed'
+    const isEligible = result.analysis_status === 'completed'
         && result.is_relevant === true
         && result.safety_outcome === 'eligible';
 
-    if (!canGenerate) {
+    if (!isEligible) {
         return null;
-    }
-
-    async function generateDraft() {
-        setError('');
-        setNotice('');
-        setIsGenerating(true);
-
-        try {
-            const response = await fetch(`/api/v1/searches/${searchId}/results/${result.id}/draft`, {
-                method: 'POST',
-                headers: { Accept: 'application/json' },
-            });
-            const payload = await readResponse(response, 'Unable to generate a reply.');
-
-            setDraft(payload.draft);
-            setSavedMessage(payload.draft.current_message);
-            setNotice('Draft saved. Review it before copying it into Bluesky.');
-        } catch (requestError) {
-            setError(requestError.message);
-        } finally {
-            setIsGenerating(false);
-        }
     }
 
     async function saveDraft() {
@@ -108,17 +85,26 @@ export default function ReplyDraftPanel({ searchId, result }) {
                     <h4 className="font-semibold text-stone-900">Suggested reply</h4>
                     <p className="mt-1 text-xs text-stone-600">Nothing is sent from this tool.</p>
                 </div>
-                {!draft && (
-                    <button
-                        className="rounded-lg bg-emerald-800 px-4 py-2 text-sm font-medium text-white transition hover:bg-emerald-900 disabled:cursor-wait disabled:opacity-60"
-                        disabled={isGenerating}
-                        onClick={generateDraft}
-                        type="button"
-                    >
-                        {isGenerating ? 'Generating…' : 'Generate reply'}
-                    </button>
-                )}
             </div>
+
+            {!draft && result.draft_status !== 'failed' && (
+                <p className="mt-3 text-sm text-stone-700" role="status">
+                    {result.draft_status === 'generating'
+                        ? 'Claude is writing a suggested reply…'
+                        : result.draft_status === 'queued'
+                            ? 'Reply generation is queued…'
+                            : 'No reply draft was generated for this post.'}
+                </p>
+            )}
+
+            {!draft && result.draft_status === 'failed' && (
+                <div className="mt-3 text-sm text-red-800" role="alert">
+                    <p>Claude could not generate a reply for this post.</p>
+                    {result.draft_failure_reason && (
+                        <p className="mt-1 break-words text-xs text-red-700">Details: {result.draft_failure_reason}</p>
+                    )}
+                </div>
+            )}
 
             {draft && (
                 <>

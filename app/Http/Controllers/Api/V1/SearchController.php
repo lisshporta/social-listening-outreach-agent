@@ -7,7 +7,6 @@ use App\Jobs\AnalyzePostJob;
 use App\Models\Search;
 use App\Models\SearchResult;
 use App\Services\BlueskySearchService;
-use App\Services\DraftGenerationService;
 use App\Services\PostNormalizer;
 use App\Services\SocialPostStorageService;
 use App\Models\MessageDraft;
@@ -22,14 +21,12 @@ class SearchController extends Controller
         private readonly BlueskySearchService $blueskySearchService,
         private readonly PostNormalizer $postNormalizer,
         private readonly SocialPostStorageService $socialPostStorageService,
-        private readonly DraftGenerationService $draftGenerationService,
     ) {}
 
     public function store(Request $request): JsonResponse
     {
         $validated = $request->validate([
             'query' => ['required', 'string', 'max:255'],
-            'limit' => ['sometimes', 'integer', 'between:1,10'],
         ]);
 
         $search = Search::create([
@@ -37,12 +34,7 @@ class SearchController extends Controller
             'status' => Search::STATUS_QUEUED,
         ]);
 
-        return $this->fetchPage(
-            $search,
-            cursor: null,
-            limit: $validated['limit'] ?? 10,
-            responseStatus: 201,
-        );
+        return $this->fetchPosts($search, 201);
     }
 
     public function index(): JsonResponse
@@ -69,52 +61,12 @@ class SearchController extends Controller
         return response()->json(['searches' => $searches]);
     }
 
-    public function storeNextPage(Request $request, Search $search): JsonResponse
-    {
-        $validated = $request->validate([
-            'cursor' => ['required', 'string', 'max:4096'],
-        ]);
-
-        if ($search->status !== Search::STATUS_COMPLETED
-            || $search->load_more_used_at !== null
-            || $search->results()->count() >= 15) {
-            return response()->json([
-                'message' => 'This search has already reached its post limit.',
-                'search' => $this->searchData($search),
-            ], 409);
-        }
-
-        $search->update(['status' => Search::STATUS_FETCHING]);
-
-        return $this->fetchPage(
-            $search,
-            cursor: $validated['cursor'],
-            limit: 5,
-            responseStatus: 200,
-        );
-    }
-
     public function showResults(Search $search): JsonResponse
     {
         return response()->json([
             'search' => $this->searchData($search),
             'results' => $this->resultData($search->results()->get()),
         ]);
-    }
-
-    public function generateDraft(Search $search, SearchResult $searchResult): JsonResponse
-    {
-        if ($searchResult->search_id !== $search->id) {
-            return response()->json(['message' => 'This post does not belong to the selected search.'], 404);
-        }
-
-        try {
-            $draft = $this->draftGenerationService->generate($searchResult);
-        } catch (Exception $exception) {
-            return response()->json(['message' => $exception->getMessage()], 422);
-        }
-
-        return response()->json(['draft' => $this->draftData($draft)]);
     }
 
     public function updateDraft(Request $request, Search $search, SearchResult $searchResult): JsonResponse
@@ -130,7 +82,7 @@ class SearchController extends Controller
         $draft = $searchResult->messageDraft;
 
         if (! $draft) {
-            return response()->json(['message' => 'Generate a reply before editing it.'], 404);
+            return response()->json(['message' => 'The reply draft is not ready to edit yet.'], 404);
         }
 
         if ($draft->status !== MessageDraft::STATUS_PENDING) {
@@ -142,7 +94,7 @@ class SearchController extends Controller
         return response()->json(['draft' => $this->draftData($draft->refresh())]);
     }
 
-    private function fetchPage(Search $search, ?string $cursor, ?int $limit, int $responseStatus): JsonResponse
+    private function fetchPosts(Search $search, int $responseStatus): JsonResponse
     {
         $search->update([
             'status' => Search::STATUS_FETCHING,
@@ -151,11 +103,11 @@ class SearchController extends Controller
         ]);
 
         try {
-            $page = $this->blueskySearchService->searchPage($search->query, $cursor, $limit);
+            $posts = $this->blueskySearchService->search($search->query);
             $normalizedPosts = [];
             $skippedPosts = 0;
 
-            foreach ($page['posts'] as $post) {
+            foreach ($posts as $post) {
                 try {
                     $normalizedPosts[] = $this->postNormalizer->normalize($post);
                 } catch (Exception) {
@@ -168,8 +120,6 @@ class SearchController extends Controller
                 'status' => Search::STATUS_COMPLETED,
                 'fetched_at' => now(),
                 'completed_at' => now(),
-                'load_more_used_at' => $cursor === null ? $search->load_more_used_at : now(),
-                'bluesky_cursor' => $cursor === null ? $page['cursor'] : null,
             ]);
 
             $queueError = $this->queueAnalysis($results);
@@ -177,7 +127,6 @@ class SearchController extends Controller
             $response = [
                 'search' => $this->searchData($search),
                 'results' => $this->resultData($results),
-                'next_cursor' => $page['cursor'],
                 'skipped_posts' => $skippedPosts,
             ];
 
@@ -187,20 +136,10 @@ class SearchController extends Controller
 
             return response()->json($response, $responseStatus);
         } catch (Exception $exception) {
-            if ($cursor === null) {
-                $this->markSearchFailed($search);
-            } else {
-                $search->update([
-                    'status' => Search::STATUS_COMPLETED,
-                    'failure_reason' => null,
-                    'completed_at' => now(),
-                ]);
-            }
+            $this->markSearchFailed($search);
 
             $response = [
-                'message' => $cursor === null
-                    ? 'Unable to fetch public posts from Bluesky.'
-                    : 'Unable to load more public posts from Bluesky.',
+                'message' => 'Unable to fetch public posts from Bluesky.',
                 'search' => $this->searchData($search),
             ];
 
@@ -214,7 +153,7 @@ class SearchController extends Controller
     }
 
     /**
-     * @return array{id: int, query: string, status: string, fetched_at: ?string, completed_at: ?string, created_at: ?string, load_more_used_at: ?string, next_cursor: ?string}
+     * @return array{id: int, query: string, status: string, fetched_at: ?string, completed_at: ?string, created_at: ?string}
      */
     private function searchData(Search $search): array
     {
@@ -225,14 +164,12 @@ class SearchController extends Controller
             'fetched_at' => $search->fetched_at?->toISOString(),
             'completed_at' => $search->completed_at?->toISOString(),
             'created_at' => $search->created_at?->toISOString(),
-            'load_more_used_at' => $search->load_more_used_at?->toISOString(),
-            'next_cursor' => $search->bluesky_cursor,
         ];
     }
 
     /**
      * @param Collection<int, SearchResult> $results
-     * @return list<array{id: int, analysis_status: string, is_relevant: ?bool, relevance_reason: ?string, safety_outcome: ?string, failure_reason: ?string, draft: ?array<string, mixed>, post: array<string, mixed>}>
+     * @return list<array{id: int, analysis_status: string, is_relevant: ?bool, relevance_reason: ?string, safety_outcome: ?string, failure_reason: ?string, draft_status: string, draft_failure_reason: ?string, draft: ?array<string, mixed>, post: array<string, mixed>}>
      */
     private function resultData(Collection $results): array
     {
@@ -251,6 +188,8 @@ class SearchController extends Controller
                 'relevance_reason' => $result->relevance_reason,
                 'safety_outcome' => $result->safety_outcome,
                 'failure_reason' => $result->failure_reason,
+                'draft_status' => $result->draft_status,
+                'draft_failure_reason' => $result->draft_failure_reason,
                 'draft' => $result->messageDraft ? $this->draftData($result->messageDraft) : null,
                 'post' => [
                     'platform' => $result->socialPost->platform,

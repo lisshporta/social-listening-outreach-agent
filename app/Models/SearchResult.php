@@ -9,7 +9,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasOne;
 
-#[Fillable(['search_id', 'social_post_id', 'analysis_status', 'is_relevant', 'relevance_reason', 'safety_outcome', 'failure_reason', 'analyzed_at'])]
+#[Fillable(['search_id', 'social_post_id', 'analysis_status', 'is_relevant', 'relevance_reason', 'safety_outcome', 'failure_reason', 'analyzed_at', 'draft_status', 'draft_failure_reason'])]
 class SearchResult extends Model
 {
     public const ANALYSIS_PENDING = 'pending';
@@ -21,6 +21,16 @@ class SearchResult extends Model
     public const ANALYSIS_FAILED = 'failed';
 
     public const ANALYSIS_SKIPPED = 'skipped';
+
+    public const DRAFT_NOT_REQUESTED = 'not_requested';
+
+    public const DRAFT_QUEUED = 'queued';
+
+    public const DRAFT_GENERATING = 'generating';
+
+    public const DRAFT_COMPLETED = 'completed';
+
+    public const DRAFT_FAILED = 'failed';
 
     public const SAFETY_ELIGIBLE = 'eligible';
 

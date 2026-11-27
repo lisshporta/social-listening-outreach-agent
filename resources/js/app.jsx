@@ -26,8 +26,9 @@ function summarizeSearch(search, results) {
     };
 }
 
-function hasAnalysisInProgress(results) {
-    return results.some((result) => ['pending', 'analyzing'].includes(result.analysis_status));
+function hasPendingWork(results) {
+    return results.some((result) => ['pending', 'analyzing'].includes(result.analysis_status)
+        || ['queued', 'generating'].includes(result.draft_status));
 }
 
 export default function App() {
@@ -36,13 +37,10 @@ export default function App() {
     const [selectedSearchId, setSelectedSearchId] = useState(null);
     const [results, setResults] = useState([]);
     const [history, setHistory] = useState([]);
-    const [nextCursor, setNextCursor] = useState(null);
     const [skippedPosts, setSkippedPosts] = useState(0);
     const [isSearching, setIsSearching] = useState(false);
     const [isLoadingHistory, setIsLoadingHistory] = useState(false);
     const [isLoadingSearch, setIsLoadingSearch] = useState(false);
-    const [isLoadingMore, setIsLoadingMore] = useState(false);
-    const [loadMoreUsed, setLoadMoreUsed] = useState(false);
     const [error, setError] = useState('');
     const [historyError, setHistoryError] = useState('');
     const activeSearchId = useRef(null);
@@ -50,6 +48,9 @@ export default function App() {
 
     const analyzingCount = results.filter((result) =>
         ['pending', 'analyzing'].includes(result.analysis_status),
+    ).length;
+    const draftingCount = results.filter((result) =>
+        ['queued', 'generating'].includes(result.draft_status),
     ).length;
 
     const loadHistory = useCallback(async () => {
@@ -84,8 +85,8 @@ export default function App() {
             .slice(0, 50));
     }
 
-    async function sendSearchRequest(url, body) {
-        const response = await fetch(url, {
+    async function submitSearchRequest(body) {
+        const response = await fetch('/api/v1/searches', {
             method: 'POST',
             headers: {
                 Accept: 'application/json',
@@ -103,14 +104,12 @@ export default function App() {
         setSelectedSearchId(null);
         setSearch(null);
         setResults([]);
-        setNextCursor(null);
         setSkippedPosts(0);
-        setLoadMoreUsed(false);
         setError('');
         setIsSearching(true);
 
         try {
-            const payload = await sendSearchRequest('/api/v1/searches', { query, limit: 10 });
+            const payload = await submitSearchRequest({ query });
             const newSearch = payload.search;
             const searchResults = payload.results ?? [];
 
@@ -118,13 +117,11 @@ export default function App() {
             setSelectedSearchId(newSearch.id);
             setSearch(newSearch);
             setResults(searchResults);
-            setNextCursor(payload.next_cursor ?? null);
             setSkippedPosts(payload.skipped_posts ?? 0);
-            setLoadMoreUsed(Boolean(newSearch.load_more_used_at));
             updateHistory(newSearch, searchResults);
 
-            if (hasAnalysisInProgress(searchResults)) {
-                void pollForAnalysis(newSearch.id);
+            if (hasPendingWork(searchResults)) {
+                void pollForPendingWork(newSearch.id);
             }
         } catch (requestError) {
             setError(requestError.message);
@@ -141,9 +138,7 @@ export default function App() {
         setSelectedSearchId(historyItem.id);
         setSearch(historyItem);
         setResults([]);
-        setNextCursor(null);
         setSkippedPosts(0);
-        setLoadMoreUsed(true);
         setError('');
         setIsLoadingSearch(true);
 
@@ -157,12 +152,10 @@ export default function App() {
             activeSearchId.current = payload.search.id;
             setSearch(payload.search);
             setResults(searchResults);
-            setNextCursor(payload.search.next_cursor ?? null);
-            setLoadMoreUsed(Boolean(payload.search.load_more_used_at));
             updateHistory(payload.search, searchResults);
 
-            if (hasAnalysisInProgress(searchResults)) {
-                void pollForAnalysis(payload.search.id);
+            if (hasPendingWork(searchResults)) {
+                void pollForPendingWork(payload.search.id);
             }
         } catch (requestError) {
             setError(requestError.message);
@@ -171,45 +164,7 @@ export default function App() {
         }
     }
 
-    async function loadMorePosts() {
-        if (!search || !nextCursor || loadMoreUsed) {
-            return;
-        }
-
-        setError('');
-        setIsLoadingMore(true);
-
-        try {
-            const payload = await sendSearchRequest(
-                `/api/v1/searches/${search.id}/pages`,
-                { cursor: nextCursor },
-            );
-            const combinedResults = new Map(results.map((result) => [result.id, result]));
-
-            for (const result of payload.results ?? []) {
-                combinedResults.set(result.id, result);
-            }
-
-            const allResults = Array.from(combinedResults.values());
-
-            setSearch(payload.search);
-            setResults(allResults);
-            setNextCursor(null);
-            setLoadMoreUsed(true);
-            setSkippedPosts((count) => count + (payload.skipped_posts ?? 0));
-            updateHistory(payload.search, allResults);
-
-            if (hasAnalysisInProgress(payload.results ?? [])) {
-                void pollForAnalysis(search.id);
-            }
-        } catch (requestError) {
-            setError(requestError.message);
-        } finally {
-            setIsLoadingMore(false);
-        }
-    }
-
-    async function pollForAnalysis(searchId) {
+    async function pollForPendingWork(searchId) {
         if (pollingSearchId.current === searchId) {
             return;
         }
@@ -239,7 +194,7 @@ export default function App() {
                 setResults(searchResults);
                 updateHistory(payload.search, searchResults);
 
-                if (!hasAnalysisInProgress(searchResults)) {
+                if (!hasPendingWork(searchResults)) {
                     return;
                 }
             }
@@ -291,6 +246,13 @@ export default function App() {
                             Results update as each analysis is ready.
                         </p>
                     )}
+
+                    {draftingCount > 0 && (
+                        <p className="mt-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-950" role="status">
+                            Claude is generating replies for {draftingCount} relevant {draftingCount === 1 ? 'post' : 'posts'}.
+                            Results update as each reply is ready.
+                        </p>
+                    )}
                 </div>
 
                 <div className="mt-5 grid min-h-0 flex-1 grid-cols-1 grid-rows-[minmax(0,0.38fr)_minmax(0,0.62fr)] gap-4 lg:mt-6 lg:grid-cols-[minmax(260px,0.8fr)_minmax(0,1.7fr)] lg:grid-rows-1 lg:gap-6">
@@ -310,9 +272,6 @@ export default function App() {
                             results={results}
                             isLoading={isLoadingSearch}
                             skippedPosts={skippedPosts}
-                            isLoadingMore={isLoadingMore}
-                            canLoadMore={Boolean(nextCursor) && !loadMoreUsed}
-                            onLoadMore={loadMorePosts}
                         />
                     </div>
                 </div>

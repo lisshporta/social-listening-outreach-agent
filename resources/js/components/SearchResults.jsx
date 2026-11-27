@@ -52,9 +52,6 @@ export default function SearchResults({
     results,
     isLoading,
     skippedPosts,
-    isLoadingMore,
-    canLoadMore,
-    onLoadMore,
 }) {
     const [relevantFirst, setRelevantFirst] = useState(true);
 
@@ -132,17 +129,6 @@ export default function SearchResults({
                             </section>
                         ))}
                     </div>
-                )}
-
-                {canLoadMore && (
-                    <button
-                        className="mt-6 rounded-xl border border-stone-300 bg-white px-5 py-3 font-medium text-stone-800 transition hover:border-emerald-800 disabled:cursor-not-allowed disabled:opacity-60"
-                        disabled={isLoadingMore}
-                        onClick={onLoadMore}
-                        type="button"
-                    >
-                        {isLoadingMore ? 'Loading 5 posts…' : 'Load 5 more posts'}
-                    </button>
                 )}
             </div>
         </section>

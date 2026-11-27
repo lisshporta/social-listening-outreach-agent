@@ -31,6 +31,24 @@ class AnalyzePostJob implements ShouldQueue
             $searchResult->search,
             collect([$searchResult]),
         );
+
+        $searchResult = $searchResult->fresh();
+
+        if (! $searchResult
+            || $searchResult->analysis_status !== SearchResult::ANALYSIS_COMPLETED
+            || ! $searchResult->is_relevant
+            || $searchResult->safety_outcome !== SearchResult::SAFETY_ELIGIBLE) {
+            return;
+        }
+
+        try {
+            GenerateDraftJob::dispatch($searchResult);
+        } catch (Throwable $exception) {
+            $searchResult->update([
+                'draft_status' => SearchResult::DRAFT_FAILED,
+                'draft_failure_reason' => mb_substr($exception->getMessage(), 0, 4000),
+            ]);
+        }
     }
 
     public function failed(?Throwable $exception): void
