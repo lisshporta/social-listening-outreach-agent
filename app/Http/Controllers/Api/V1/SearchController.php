@@ -7,8 +7,10 @@ use App\Jobs\AnalyzePostJob;
 use App\Models\Search;
 use App\Models\SearchResult;
 use App\Services\BlueskySearchService;
+use App\Services\DraftGenerationService;
 use App\Services\PostNormalizer;
 use App\Services\SocialPostStorageService;
+use App\Models\MessageDraft;
 use Exception;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -20,6 +22,7 @@ class SearchController extends Controller
         private readonly BlueskySearchService $blueskySearchService,
         private readonly PostNormalizer $postNormalizer,
         private readonly SocialPostStorageService $socialPostStorageService,
+        private readonly DraftGenerationService $draftGenerationService,
     ) {}
 
     public function store(Request $request): JsonResponse
@@ -97,6 +100,46 @@ class SearchController extends Controller
             'search' => $this->searchData($search),
             'results' => $this->resultData($search->results()->get()),
         ]);
+    }
+
+    public function generateDraft(Search $search, SearchResult $searchResult): JsonResponse
+    {
+        if ($searchResult->search_id !== $search->id) {
+            return response()->json(['message' => 'This post does not belong to the selected search.'], 404);
+        }
+
+        try {
+            $draft = $this->draftGenerationService->generate($searchResult);
+        } catch (Exception $exception) {
+            return response()->json(['message' => $exception->getMessage()], 422);
+        }
+
+        return response()->json(['draft' => $this->draftData($draft)]);
+    }
+
+    public function updateDraft(Request $request, Search $search, SearchResult $searchResult): JsonResponse
+    {
+        if ($searchResult->search_id !== $search->id) {
+            return response()->json(['message' => 'This post does not belong to the selected search.'], 404);
+        }
+
+        $validated = $request->validate([
+            'current_message' => ['required', 'string', 'max:280'],
+        ]);
+
+        $draft = $searchResult->messageDraft;
+
+        if (! $draft) {
+            return response()->json(['message' => 'Generate a reply before editing it.'], 404);
+        }
+
+        if ($draft->status !== MessageDraft::STATUS_PENDING) {
+            return response()->json(['message' => 'This reply is no longer editable.'], 409);
+        }
+
+        $draft->update(['current_message' => trim($validated['current_message'])]);
+
+        return response()->json(['draft' => $this->draftData($draft->refresh())]);
     }
 
     private function fetchPage(Search $search, ?string $cursor, ?int $limit, int $responseStatus): JsonResponse
@@ -189,7 +232,7 @@ class SearchController extends Controller
 
     /**
      * @param Collection<int, SearchResult> $results
-     * @return list<array{id: int, analysis_status: string, is_relevant: ?bool, relevance_reason: ?string, safety_outcome: ?string, failure_reason: ?string, post: array<string, mixed>}>
+     * @return list<array{id: int, analysis_status: string, is_relevant: ?bool, relevance_reason: ?string, safety_outcome: ?string, failure_reason: ?string, draft: ?array<string, mixed>, post: array<string, mixed>}>
      */
     private function resultData(Collection $results): array
     {
@@ -198,7 +241,7 @@ class SearchController extends Controller
         }
 
         return SearchResult::query()
-            ->with('socialPost')
+            ->with(['socialPost', 'messageDraft'])
             ->whereKey($results->pluck('id'))
             ->get()
             ->map(fn (SearchResult $result): array => [
@@ -208,6 +251,7 @@ class SearchController extends Controller
                 'relevance_reason' => $result->relevance_reason,
                 'safety_outcome' => $result->safety_outcome,
                 'failure_reason' => $result->failure_reason,
+                'draft' => $result->messageDraft ? $this->draftData($result->messageDraft) : null,
                 'post' => [
                     'platform' => $result->socialPost->platform,
                     'author_handle' => $result->socialPost->author_handle,
@@ -219,6 +263,21 @@ class SearchController extends Controller
             ])
             ->values()
             ->all();
+    }
+
+    /**
+     * @return array{id: int, original_message: string, current_message: string, status: string, model: string, generated_at: ?string}
+     */
+    private function draftData(MessageDraft $draft): array
+    {
+        return [
+            'id' => $draft->id,
+            'original_message' => $draft->original_message,
+            'current_message' => $draft->current_message,
+            'status' => $draft->status,
+            'model' => $draft->model,
+            'generated_at' => $draft->generated_at?->toISOString(),
+        ];
     }
 
     private function markSearchFailed(Search $search): void

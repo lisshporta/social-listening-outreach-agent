@@ -1,6 +1,7 @@
 import AnalysisPanel from './AnalysisPanel';
+import ReplyDraftPanel from './ReplyDraftPanel';
 
-export default function PostResultCard({ result }) {
+export default function PostResultCard({ searchId, result }) {
     return (
         <article className="rounded-2xl border border-stone-200 bg-white p-5 shadow-sm">
             <div className="flex flex-wrap items-start justify-between gap-3">
@@ -18,6 +19,7 @@ export default function PostResultCard({ result }) {
             <p className="mt-4 whitespace-pre-wrap leading-7 text-stone-800">{result.post.content}</p>
 
             <AnalysisPanel result={result} />
+            <ReplyDraftPanel searchId={searchId} result={result} />
 
             <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-stone-100 pt-4 text-sm">
                 <time className="text-stone-500" dateTime={result.post.published_at}>

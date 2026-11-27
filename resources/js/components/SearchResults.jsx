@@ -126,7 +126,7 @@ export default function SearchResults({
                                 </div>
                                 <div className="space-y-4">
                                     {group.results.map((result) => (
-                                        <PostResultCard key={result.id} result={result} />
+                                        <PostResultCard key={result.id} searchId={search.id} result={result} />
                                     ))}
                                 </div>
                             </section>
