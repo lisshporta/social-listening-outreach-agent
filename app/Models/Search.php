@@ -8,7 +8,7 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
-#[Fillable(['query', 'status', 'failure_reason', 'fetched_at', 'completed_at'])]
+#[Fillable(['query', 'status', 'failure_reason', 'fetched_at', 'completed_at', 'load_more_used_at', 'bluesky_cursor'])]
 class Search extends Model
 {
     public const STATUS_QUEUED = 'queued';
@@ -40,6 +40,7 @@ class Search extends Model
         return [
             'fetched_at' => 'datetime',
             'completed_at' => 'datetime',
+            'load_more_used_at' => 'datetime',
         ];
     }
 }

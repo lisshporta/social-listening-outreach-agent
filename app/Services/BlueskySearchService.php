@@ -19,7 +19,7 @@ class BlueskySearchService
         $query = trim($query);
         $cursor = $cursor !== null && trim($cursor) !== '' ? $cursor : null;
 
-        $limit ??= (int) config('services.bluesky.default_limit', 25);
+        $limit ??= (int) config('services.bluesky.default_limit', 10);
 
         if ($query === '' || mb_strlen($query) > 255) {
             throw new Exception('The search query must be between 1 and 255 characters.');

@@ -56,13 +56,31 @@ class ClaudeService
         }
 
         $payload = $response->json();
-        $text = collect(is_array($payload) ? ($payload['content'] ?? []) : [])
+        $content = is_array($payload) && is_array($payload['content'] ?? null)
+            ? $payload['content']
+            : [];
+        $text = collect($content)
             ->filter(fn ($block) => is_array($block) && ($block['type'] ?? null) === 'text' && is_string($block['text'] ?? null))
             ->pluck('text')
             ->implode('');
 
         if ($text === '') {
-            throw new Exception('Claude returned an empty response.');
+            $contentTypes = collect($content)
+                ->filter(fn ($block) => is_array($block))
+                ->pluck('type')
+                ->filter(fn ($type) => is_string($type))
+                ->unique()
+                ->implode(', ');
+            $stopReason = is_array($payload) && is_string($payload['stop_reason'] ?? null)
+                ? $payload['stop_reason']
+                : 'unknown';
+
+            throw new Exception(sprintf(
+                'Claude returned no text (HTTP %d, stop_reason: %s, content blocks: %s).',
+                $response->status(),
+                $stopReason,
+                $contentTypes !== '' ? $contentTypes : 'none',
+            ));
         }
 
         try {
