@@ -79,12 +79,10 @@ export default function ReplyDraftPanel({ searchId, result }) {
     const isDirty = Boolean(draft) && draft.current_message !== savedMessage;
 
     return (
-        <section className="mt-5 rounded-xl border border-emerald-200 bg-emerald-50/60 p-4" aria-label="Suggested reply">
-            <div className="flex flex-wrap items-start justify-between gap-3">
-                <div>
-                    <h4 className="font-semibold text-stone-900">Suggested reply</h4>
-                    <p className="mt-1 text-xs text-stone-600">Nothing is sent from this tool.</p>
-                </div>
+        <section className="mt-4 rounded-xl border border-emerald-200 bg-emerald-50/60 p-3" aria-label="Suggested reply">
+            <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+                <h4 className="font-semibold text-stone-900">Suggested reply</h4>
+                <p className="text-xs text-stone-600">Nothing is sent from this tool.</p>
             </div>
 
             {!draft && result.draft_status !== 'failed' && (
@@ -108,12 +106,13 @@ export default function ReplyDraftPanel({ searchId, result }) {
 
             {draft && (
                 <>
-                    <label className="mt-4 block text-sm font-medium text-stone-700" htmlFor={`reply-draft-${result.id}`}>
+                    <label className="mt-3 block text-sm font-medium text-stone-700" htmlFor={`reply-draft-${result.id}`}>
                         Review and edit before copying
                     </label>
                     <textarea
                         id={`reply-draft-${result.id}`}
-                        className="mt-2 min-h-28 w-full resize-y rounded-xl border border-stone-300 bg-white p-3 text-sm leading-6 text-stone-800 outline-none focus:border-emerald-700 focus:ring-2 focus:ring-emerald-700/15"
+                        className="mt-1.5 min-h-0 w-full resize-y rounded-xl border border-stone-300 bg-white p-2.5 text-sm leading-5 text-stone-800 outline-none focus:border-emerald-700 focus:ring-2 focus:ring-emerald-700/15"
+                        rows={3}
                         maxLength={280}
                         value={draft.current_message}
                         onChange={(event) => {
@@ -121,11 +120,11 @@ export default function ReplyDraftPanel({ searchId, result }) {
                             setNotice('');
                         }}
                     />
-                    <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
+                    <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
                         <span className="text-xs text-stone-500">{draft.current_message.length}/280 characters</span>
                         <div className="flex flex-wrap gap-2">
                             <button
-                                className="rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm font-medium text-stone-700 transition hover:border-stone-500 disabled:cursor-not-allowed disabled:opacity-50"
+                                className="rounded-lg border border-stone-300 bg-white px-3 py-1.5 text-sm font-medium text-stone-700 transition hover:border-stone-500 disabled:cursor-not-allowed disabled:opacity-50"
                                 disabled={isSaving || !isDirty}
                                 onClick={saveDraft}
                                 type="button"
@@ -133,7 +132,7 @@ export default function ReplyDraftPanel({ searchId, result }) {
                                 {isSaving ? 'Saving…' : 'Save edits'}
                             </button>
                             <button
-                                className="rounded-lg bg-emerald-800 px-3 py-2 text-sm font-medium text-white transition hover:bg-emerald-900 disabled:cursor-wait disabled:opacity-60"
+                                className="rounded-lg bg-emerald-800 px-3 py-1.5 text-sm font-medium text-white transition hover:bg-emerald-900 disabled:cursor-wait disabled:opacity-60"
                                 disabled={isSaving || !draft.current_message.trim()}
                                 onClick={copyDraft}
                                 type="button"

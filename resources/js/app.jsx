@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import SearchForm from './components/SearchForm';
 import SearchHistory from './components/SearchHistory';
 import SearchResults from './components/SearchResults';
+import SearchToolbar from './components/SearchToolbar';
 
 async function responseJson(response, fallbackMessage) {
     const payload = await response.json().catch(() => ({}));
@@ -34,6 +35,7 @@ function hasPendingWork(results) {
 export default function App() {
     const [query, setQuery] = useState('');
     const [search, setSearch] = useState(null);
+    const [relevantFirst, setRelevantFirst] = useState(true);
     const [selectedSearchId, setSelectedSearchId] = useState(null);
     const [results, setResults] = useState([]);
     const [history, setHistory] = useState([]);
@@ -213,10 +215,13 @@ export default function App() {
         <main className="h-screen h-dvh overflow-hidden bg-stone-50 px-5 py-5 text-stone-950 sm:px-8">
             <div className="mx-auto flex h-full max-w-7xl flex-col">
                 <div className="shrink-0">
-                    <header className="mb-5">
-                        <p className="text-sm font-semibold uppercase tracking-[0.2em] text-emerald-800">Amanet</p>
-                        <h1 className="mt-3 text-3xl font-semibold tracking-tight sm:text-4xl">Social listening</h1>
-                        <p className="mt-2 text-stone-600">
+                    <header className="mb-3 flex flex-wrap items-center justify-between gap-x-5 gap-y-1">
+                        <div className="flex items-center gap-3">
+                            <p className="text-xs font-semibold uppercase tracking-[0.16em] text-emerald-800">Amanet</p>
+                            <span className="h-5 w-px bg-stone-300" aria-hidden="true" />
+                            <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">Social Listening Outreach Agent</h1>
+                        </div>
+                        <p className="text-sm leading-5 text-stone-600">
                             Search public Bluesky posts, then review them from most to least relevant.
                         </p>
                     </header>
@@ -255,7 +260,14 @@ export default function App() {
                     )}
                 </div>
 
-                <div className="mt-5 grid min-h-0 flex-1 grid-cols-1 grid-rows-[minmax(0,0.38fr)_minmax(0,0.62fr)] gap-4 lg:mt-6 lg:grid-cols-[minmax(260px,0.8fr)_minmax(0,1.7fr)] lg:grid-rows-1 lg:gap-6">
+                <SearchToolbar
+                    search={search}
+                    results={results}
+                    relevantFirst={relevantFirst}
+                    onToggleRelevantFirst={() => setRelevantFirst((current) => !current)}
+                />
+
+                <div className={`${search ? '' : 'mt-5 lg:mt-6'} grid min-h-0 flex-1 grid-cols-1 grid-rows-[minmax(0,0.38fr)_minmax(0,0.62fr)] gap-4 lg:grid-cols-[minmax(16.25rem,0.8fr)_minmax(0,1.7fr)] lg:grid-rows-1 lg:gap-6`}>
                     <div className="min-h-0 overflow-hidden">
                         <SearchHistory
                             searches={history}
@@ -270,6 +282,7 @@ export default function App() {
                         <SearchResults
                             search={search}
                             results={results}
+                            relevantFirst={relevantFirst}
                             isLoading={isLoadingSearch}
                             skippedPosts={skippedPosts}
                         />

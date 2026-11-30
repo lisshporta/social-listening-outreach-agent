@@ -1,4 +1,3 @@
-import { useState } from 'react';
 import PostResultCard from './PostResultCard';
 
 const resultGroups = [
@@ -50,11 +49,10 @@ const resultGroups = [
 export default function SearchResults({
     search,
     results,
+    relevantFirst,
     isLoading,
     skippedPosts,
 }) {
-    const [relevantFirst, setRelevantFirst] = useState(true);
-
     if (isLoading) {
         return (
             <section className="rounded-2xl border border-stone-200 bg-white p-6 text-sm text-stone-600" role="status">
@@ -81,28 +79,7 @@ export default function SearchResults({
 
     return (
         <section className="flex h-full min-h-0 flex-col" aria-live="polite">
-            <div className="mb-4 flex shrink-0 flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-                <div>
-                    <p className="text-sm text-stone-500">Search #{search.id}</p>
-                    <h2 className="text-xl font-semibold">“{search.query}”</h2>
-                </div>
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                    <p className="text-sm text-stone-600">
-                        {results.length} {results.length === 1 ? 'post' : 'posts'}
-                        {' · '}{results.filter((result) => result.is_relevant === true).length} relevant
-                    </p>
-                    <button
-                        className="rounded-lg border border-stone-300 px-3 py-2 text-sm font-medium text-stone-700 transition hover:border-emerald-800 hover:text-emerald-900"
-                        type="button"
-                        aria-pressed={relevantFirst}
-                        onClick={() => setRelevantFirst((current) => !current)}
-                    >
-                        {relevantFirst ? 'Relevant first' : 'Not relevant first'}
-                    </button>
-                </div>
-            </div>
-
-            <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain pr-2 pb-5">
+            <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain pb-5">
                 {skippedPosts > 0 && (
                     <p className="mb-4 text-sm text-stone-500">
                         Skipped {skippedPosts} post{skippedPosts === 1 ? '' : 's'} with incomplete data.
@@ -114,18 +91,12 @@ export default function SearchResults({
                         No usable posts were returned for this search.
                     </div>
                 ) : (
-                    <div className="space-y-7">
+                    <div className="space-y-4">
                         {groups.map((group) => (
-                            <section key={group.key} aria-labelledby={`group-${group.key}`}>
-                                <div className="mb-3 flex items-center justify-between gap-3">
-                                    <h3 id={`group-${group.key}`} className="font-semibold text-stone-800">{group.title}</h3>
-                                    <span className="text-sm text-stone-500">{group.results.length}</span>
-                                </div>
-                                <div className="space-y-4">
-                                    {group.results.map((result) => (
-                                        <PostResultCard key={result.id} searchId={search.id} result={result} />
-                                    ))}
-                                </div>
+                            <section key={group.key} className="space-y-4" aria-label={`${group.title}, ${group.results.length} posts`}>
+                                {group.results.map((result) => (
+                                    <PostResultCard key={result.id} searchId={search.id} result={result} />
+                                ))}
                             </section>
                         ))}
                     </div>
